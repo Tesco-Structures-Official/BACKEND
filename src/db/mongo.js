@@ -46,12 +46,24 @@ class MongoCollection {
   }
 }
 
+// Creates an index, replacing an older one of the same name whose options differ.
+async function ensureIndex(col, key, options) {
+  try {
+    await col.createIndex(key, options);
+  } catch (err) {
+    if (err.code !== 85 && err.code !== 86 && !/already exists|IndexOptionsConflict|IndexKeySpecsConflict/i.test(err.message)) throw err;
+    await col.dropIndex(options.name);
+    await col.createIndex(key, options);
+  }
+}
+
 export async function createMongoDb(uri, dbName) {
   const client = new MongoClient(uri, { serverSelectionTimeoutMS: 15000 });
   await client.connect();
   const db = client.db(dbName);
+  // Blog page addresses must be unique; listing-only cards have an empty address and are left out.
+  await ensureIndex(db.collection('blogs'), { slug: 1 }, { name: 'slug_1', unique: true, partialFilterExpression: { slug: { $gt: '' } } });
   await Promise.all([
-    db.collection('blogs').createIndex({ slug: 1 }, { unique: true, partialFilterExpression: { slug: { $type: 'string' } } }),
     db.collection('redirects').createIndex({ source: 1 }, { unique: true }),
     db.collection('pages').createIndex({ path: 1 }, { unique: true }),
     db.collection('enquiries').createIndex({ createdAt: -1 }),

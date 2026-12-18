@@ -20,14 +20,22 @@ export const PAGE_NAMES = {
 
 const read = (dir, file) => fs.readFileSync(path.join(dir, file), 'utf8');
 
-// Imports the website's current content. Collections that already have data are skipped.
+// Imports the website's current content. Safe to run more than once.
 export async function seedFromFrontend(db, dir) {
   const report = {};
-  const fill = async (name, docs) => {
+  // Adds only what is missing, matched on each item's own key, so it is safe to run again
+  // (also after an earlier run stopped half way). Items already there are never changed.
+  const fill = async (name, key, docs) => {
     const col = db.collection(name);
-    if (await col.count({})) { report[name] = 'already has data, skipped'; return; }
-    for (const d of docs) await col.insertOne(d);
-    report[name] = `${docs.length} imported`;
+    const have = new Set((await col.find({})).map((d) => String(d[key])));
+    let added = 0;
+    for (const d of docs) {
+      if (have.has(String(d[key]))) continue;
+      await col.insertOne(d);
+      have.add(String(d[key]));
+      added++;
+    }
+    report[name] = `${added} imported${docs.length - added ? `, ${docs.length - added} already there` : ''}`;
   };
   const now = new Date();
 
@@ -36,7 +44,7 @@ export async function seedFromFrontend(db, dir) {
   const lastmods = {};
   for (const m of sitemap.matchAll(/<loc>[^<]*\/blog\/([^/<]+)\/<\/loc>\s*<lastmod>([^<]+)<\/lastmod>/g)) lastmods[m[1]] = m[2];
   const blogs = JSON.parse(read(dir, 'src/data/cms/blogs.json'));
-  await fill('blogs', blogs.map((b, i) => ({
+  await fill('blogs', 'id', blogs.map((b, i) => ({
     _id: newId(),
     ...b,
     slug: b.slug || '',
@@ -52,17 +60,17 @@ export async function seedFromFrontend(db, dir) {
   })));
 
   const gallery = JSON.parse(read(dir, 'src/data/cms/gallery.json'));
-  await fill('gallery', gallery.map((p, i) => ({ _id: newId(), ...p, visible: true, order: i + 1, createdAt: now })));
+  await fill('gallery', 'file', gallery.map((p, i) => ({ _id: newId(), ...p, visible: true, order: i + 1, createdAt: now })));
 
   const jobs = JSON.parse(read(dir, 'src/data/cms/jobs.json'));
-  await fill('jobs', jobs.map((j, i) => ({
+  await fill('jobs', 'jobId', jobs.map((j, i) => ({
     _id: newId(), jobId: j.id, title: j.title, category: j.category, location: j.location, type: j.type,
     desc: j.desc, ...(JOB_CATEGORIES[j.category] || { icon: j.icon, iconColor: j.iconColor }), isOpen: true, order: i + 1, createdAt: now,
   })));
 
   const seo = JSON.parse(read(dir, 'src/data/cms/seo.json'));
   const pagePaths = [...STATIC_PAGES.map((p) => (p === '/' ? '/' : `${p}/`)), ...OPTIONAL_PAGES];
-  await fill('pages', pagePaths.map((p, i) => ({
+  await fill('pages', 'path', pagePaths.map((p, i) => ({
     _id: newId(), path: p, name: PAGE_NAMES[p] || p, optional: OPTIONAL_PAGES.includes(p),
     title: seo[p]?.title || '', description: seo[p]?.description || '', ogImage: seo[p]?.ogImage || '',
     order: i + 1, updatedAt: now,
@@ -72,7 +80,7 @@ export async function seedFromFrontend(db, dir) {
   // generated on publish for every page and blog.
   const vercel = JSON.parse(read(dir, 'vercel.json'));
   const isAuto = (r) => r.destination === `${r.source}/` && (pagePaths.includes(r.destination) || /^\/blog\/[^/]+\/$/.test(r.destination));
-  await fill('redirects', (vercel.redirects || []).filter((r) => !isAuto(r)).map((r, i) => ({
+  await fill('redirects', 'source', (vercel.redirects || []).filter((r) => !isAuto(r)).map((r, i) => ({
     _id: newId(), source: r.source, destination: r.destination, statusCode: r.statusCode || 301, order: i + 1, createdAt: now,
   })));
 
