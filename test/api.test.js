@@ -81,6 +81,45 @@ test('website forms are saved as enquiries and applications', async () => {
   assert.equal(jobs.data.items.find((j) => j.title === 'Sales Coordinator').applications, 1);
 });
 
+test('resume upload, validation, download and duplicate protection', async () => {
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(2000, 32), Buffer.from('\n%%EOF')]);
+  const form = (file, type, name, extra = {}) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries({ name: 'Karthik', phone: '9888877777', email: 'karthik@example.com', service: 'Business Development Manager', experience: '3 years', ...extra })) f.append(k, v);
+    if (file) f.append('resume', new Blob([file], { type }), name);
+    return f;
+  };
+  const ok = await call('POST', '/api/public/application', null, { auth: false, form: form(pdf, 'application/pdf', 'Karthik CV.pdf') });
+  assert.equal(ok.status, 201);
+  assert.equal((await call('POST', '/api/public/application', null, { auth: false, form: form(Buffer.from('MZ'), 'application/x-msdownload', 'cv.exe', { phone: '9000000001' }) })).status, 400);
+  assert.equal((await call('POST', '/api/public/application', null, { auth: false, form: form(Buffer.alloc(5 * 1024 * 1024 + 10), 'application/pdf', 'big.pdf', { phone: '9000000002' }) })).status, 400);
+
+  const again = await call('POST', '/api/public/application', null, { auth: false, form: form(pdf, 'application/pdf', 'Karthik CV.pdf') });
+  assert.equal(again.data.duplicate, true, 'same applicant + role within 10 min stored once');
+
+  const apps = (await call('GET', '/api/admin/applications?q=karthik')).data.items;
+  assert.equal(apps.length, 1);
+  assert.equal(apps[0].resume.filename, 'Karthik CV.pdf');
+  assert.equal((await call('GET', `/api/admin/applications/${apps[0]._id}/resume`, null, { auth: false })).status, 401, 'resumes need sign-in');
+  const dl = await call('GET', `/api/admin/applications/${apps[0]._id}/resume`);
+  assert.equal(dl.status, 200);
+  assert.ok(dl.data.equals(pdf), 'downloaded file is byte-identical');
+  assert.match(dl.headers.get('content-disposition'), /attachment/);
+  assert.match((await call('GET', '/api/admin/applications/export.csv')).data.toString(), /Karthik CV\.pdf/);
+
+  const e1 = await call('POST', '/api/public/enquiry', { name: 'Dup', phone: '9111122222', message: 'Same message' }, { auth: false });
+  const e2 = await call('POST', '/api/public/enquiry', { name: 'Dup', phone: '9111122222', message: 'Same message' }, { auth: false });
+  assert.equal(e1.status, 201);
+  assert.equal(e2.data.duplicate, true);
+  const e3 = await call('POST', '/api/public/enquiry', { name: 'Dup', phone: '9111122222', message: 'A different question' }, { auth: false });
+  assert.equal(e3.status, 201, 'a different message is a new enquiry');
+  assert.equal((await call('POST', '/api/public/enquiry', { name: 'X', email: 'not-an-email' }, { auth: false })).status, 400);
+
+  await call('DELETE', `/api/admin/applications/${apps[0]._id}`);
+  assert.equal((await call('GET', `/api/admin/applications/${apps[0]._id}/resume`)).status, 404, 'resume deleted with its application');
+  for (const x of (await call('GET', '/api/admin/enquiries?q=Dup')).data.items) await call('DELETE', `/api/admin/enquiries/${x._id}`);
+});
+
 test('dashboard counts', async () => {
   const d = (await call('GET', '/api/admin/dashboard')).data;
   assert.equal(d.blogs.published, 23);

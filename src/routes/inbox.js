@@ -28,6 +28,7 @@ const KINDS = {
       { label: 'Name', key: 'name' }, { label: 'Phone', key: 'phone' }, { label: 'Email', key: 'email' },
       { label: 'Applied for', key: 'role' }, { label: 'Location', key: 'location' },
       { label: 'Experience', key: 'experience' }, { label: 'Message', key: 'message' },
+      { label: 'Resume', get: (r) => (r.resume ? r.resume.filename : '') },
       { label: 'Status', key: 'status' }, { label: 'Notes', key: 'notes' },
     ],
   },
@@ -80,8 +81,20 @@ export function inboxRoutes({ db }, kind) {
     res.json(doc);
   }));
 
+  if (kind === 'applications') {
+    r.get('/:id/resume', ah(async (req, res) => {
+      const file = await db.collection('resumes').findOne({ _id: req.params.id });
+      if (!file) throw notFound('Resume');
+      res.setHeader('Content-Type', file.contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(file.filename)}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.send(file.data);
+    }));
+  }
+
   r.delete('/:id', ah(async (req, res) => {
     if (!(await col.deleteOne({ _id: req.params.id }))) throw notFound(cfg.label);
+    if (kind === 'applications') await db.collection('resumes').deleteMany({ applicationId: req.params.id });
     res.json({ ok: true });
   }));
 

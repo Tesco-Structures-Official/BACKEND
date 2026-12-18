@@ -59,7 +59,7 @@ export function createApp({ db, env, github }) {
   // eslint-disable-next-line no-unused-vars
   app.use((err, _req, res, _next) => {
     if (err instanceof multer.MulterError) {
-      return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Image is larger than 15 MB' : err.message });
+      return res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File is larger than 15 MB' : err.message });
     }
     if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Too much data in one request' });
     if (err.code === 11000) return res.status(400).json({ error: 'This already exists' });
